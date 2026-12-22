@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Drag and Drop</title>
+  <style>
+    :root {
+      --backlog-color: #a2622d;
+      --progress-color: #1b5e63;
+      --complete-color: #2e7d32;
+      --hold-color: #a6261d;
+      --column-bg: rgba(12, 16, 18, 0.58);
+      --card-bg: rgba(10, 12, 14, 0.82);
+      --card-hover-bg: rgba(20, 24, 28, 0.92);
+      --text-color: #f4f6f8;
+      --forest-bg: url("https://images.unsplash.com/photo-1511497584788-876760111969?auto=format&fit=crop&w=1920&q=80");
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text-color);
+      overflow-x: auto;
+    }
+
+    body {
+      background:
+        linear-gradient(rgba(10, 16, 18, 0.45), rgba(10, 16, 18, 0.55)),
+        var(--forest-bg) center / cover fixed no-repeat;
+      padding: 28px 24px 48px;
+    }
+
+    .board-title {
+      text-align: center;
+      font-size: 2.2rem;
+      font-weight: 500;
+      letter-spacing: 0.5px;
+      margin-bottom: 28px;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+    }
+
+    .drag-container {
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+
+    .drag-list {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(240px, 1fr));
+      gap: 20px;
+      align-items: start;
+    }
+
+    .drag-column {
+      background: var(--column-bg);
+      backdrop-filter: blur(4px);
+      border-radius: 10px;
+      padding-bottom: 12px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 14px;
+      border-radius: 10px 10px 0 0;
+      font-size: 1.15rem;
+      font-weight: 500;
+    }
+
+    .drag-column-backlog .header { background: var(--backlog-color); }
+    .drag-column-progress .header { background: var(--progress-color); }
+    .drag-column-complete .header { background: var(--complete-color); }
+    .drag-column-hold .header { background: var(--hold-color); }
+
+    .drag-item-list {
+      list-style: none;
+      min-height: 100px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .drag-item-list.over {
+      outline: 2px dashed rgba(255, 255, 255, 0.45);
+      outline-offset: -4px;
+      border-radius: 8px;
+    }
+
+    .drag-item {
+      background: var(--card-bg);
+      border-radius: 6px;
+      padding: 12px 14px;
+      font-size: 0.98rem;
+      line-height: 1.35;
+      cursor: grab;
+      user-select: none;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    .drag-item:hover {
+      background: var(--card-hover-bg);
+    }
+
+    .drag-item:active {
+      cursor: grabbing;
+    }
+
+    .drag-item.dragging {
+      opacity: 0.45;
+      transform: scale(0.98);
+    }
+
+    .drag-item[contenteditable="true"] {
+      outline: 2px solid rgba(255, 255, 255, 0.65);
+      cursor: text;
+      user-select: text;
+    }
+
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: rgba(0, 0, 0, 0.35);
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <h1 class="board-title">Kanban Board</h1>
+
+  <div class="drag-container">
+    <ul class="drag-list" id="board"></ul>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "kanbanBoardData_v1";
+    const DEFAULT_COLUMNS = [
+      {
+        id: "backlog",
+        title: "Backlog",
+        cssClass: "drag-column-backlog",
+        items: ["Release the course", "Sit back and relax"]
+      },
+      {
+        id: "progress",
+        title: "In Progress",
+        cssClass: "drag-column-progress",
+        items: ["Work on projects"]
+      },
+      {
+        id: "complete",
+        title: "Complete",
+        cssClass: "drag-column-complete",
+        items: ["Being cool", "Getting stuff done", "Listen to music"]
+      },
+      {
+        id: "hold",
+        title: "On Hold",
+        cssClass: "drag-column-hold",
+        items: ["Being uncool"]
+      }
+    ];
+
+    let columns = loadColumns();
+    let draggedCard = null;
+
+    function loadColumns() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (Array.isArray(saved) && saved.length === DEFAULT_COLUMNS.length) {
+          return saved;
+        }
+      } catch {
+        // Fall back to default columns if storage is missing or invalid
+      }
+      return structuredClone(DEFAULT_COLUMNS);
+    }
+
+    function saveColumns() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(columns));
+    }
+
+    function moveCard(targetColumnIndex, targetItemIndex = null) {
+      if (!draggedCard) return;
+
+      const { columnIndex: sourceColumnIndex, itemIndex: sourceItemIndex } = draggedCard;
+      const [movedText] = columns[sourceColumnIndex].items.splice(sourceItemIndex, 1);
+
+      if (targetItemIndex === null) {
+        columns[targetColumnIndex].items.push(movedText);
+      } else {
+        const adjustedIndex =
+          sourceColumnIndex === targetColumnIndex && sourceItemIndex < targetItemIndex
+            ? targetItemIndex - 1
+            : targetItemIndex;
+
+        columns[targetColumnIndex].items.splice(adjustedIndex, 0, movedText);
+      }
+
+      draggedCard = null;
+      saveColumns();
+      renderBoard();
+    }
+
+    function updateCardText(columnIndex, itemIndex, nextText) {
+      const trimmed = nextText.trim();
+
+      if (trimmed) {
+        columns[columnIndex].items[itemIndex] = trimmed;
+      } else {
+        columns[columnIndex].items.splice(itemIndex, 1);
+      }
+
+      saveColumns();
+      renderBoard();
+    }
+
+    function createCardElement(text, columnIndex, itemIndex, columnListElement) {
+      const card = document.createElement("li");
+      card.className = "drag-item";
+      card.textContent = text;
+      card.draggable = true;
+
+      card.addEventListener("dragstart", (event) => {
+        draggedCard = { columnIndex, itemIndex };
+        card.classList.add("dragging");
+        event.dataTransfer.effectAllowed = "move";
+      });
+
+      card.addEventListener("dragend", () => {
+        card.classList.remove("dragging");
+        draggedCard = null;
+      });
+
+      card.addEventListener("dragover", (event) => event.preventDefault());
+
+      card.addEventListener("drop", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        columnListElement.classList.remove("over");
+        moveCard(columnIndex, itemIndex);
+      });
+
+      card.addEventListener("click", () => {
+        card.draggable = false;
+        card.contentEditable = "true";
+        card.focus();
+      });
+
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          card.blur();
+        }
+      });
+
+      card.addEventListener("blur", () => {
+        card.contentEditable = "false";
+        card.draggable = true;
+        updateCardText(columnIndex, itemIndex, card.textContent);
+      });
+
+      return card;
+    }
+
+    function createColumnElement(column, columnIndex) {
+      const columnEl = document.createElement("li");
+      columnEl.className = `drag-column ${column.cssClass}`;
+
+      const headerEl = document.createElement("div");
+      headerEl.className = "header";
+      headerEl.textContent = column.title;
+
+      const listEl = document.createElement("ul");
+      listEl.className = "drag-item-list";
+
+      listEl.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        listEl.classList.add("over");
+      });
+
+      listEl.addEventListener("dragleave", () => {
+        listEl.classList.remove("over");
+      });
+
+      listEl.addEventListener("drop", (event) => {
+        event.preventDefault();
+        listEl.classList.remove("over");
+        moveCard(columnIndex, null);
+      });
+
+      column.items.forEach((itemText, itemIndex) => {
+        listEl.appendChild(createCardElement(itemText, columnIndex, itemIndex, listEl));
+      });
+
+      columnEl.append(headerEl, listEl);
+      return columnEl;
+    }
+
+    function renderBoard() {
+      const board = document.getElementById("board");
+      board.innerHTML = "";
+
+      columns.forEach((column, columnIndex) => {
+        board.appendChild(createColumnElement(column, columnIndex));
+      });
+    }
+
+    renderBoard();
+  </script>
+</body>
+</html>
